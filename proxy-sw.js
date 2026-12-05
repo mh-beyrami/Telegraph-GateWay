@@ -5,7 +5,7 @@ const SUPABASE_BASE = PROJECT_REF
   ? `https://${PROJECT_REF}.supabase.co/functions/v1/tg-proxy`
   : "";
 
-const CACHE_NAME = "tg-static-k-v5";
+const CACHE_NAME = "tg-static-k-v6";
 
 const STRIP_HEADERS = new Set([
   "content-security-policy",
