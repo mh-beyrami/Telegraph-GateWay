@@ -29,7 +29,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
 
   if (url.origin !== self.location.origin) return;
-  if (url.pathname === "/proxy-sw.js" || url.pathname.startsWith("/auth/")) return;
+  if (url.pathname === "/proxy-sw.js" || url.pathname.startsWith("/auth/") || url.searchParams.has("auth")) return;
   if (!GATE_KEY || !SUPABASE_BASE) return;
 
   if (url.pathname === "/" || url.pathname === "/a") {
@@ -65,6 +65,17 @@ async function handleProxy(req, url) {
     if (!STRIP_HEADERS.has(k.toLowerCase())) {
       headers.set(k, v);
     }
+  }
+
+  // برگرداندن نوع واقعی فایل (HTML / JS / CSS / WASM / SVG)
+  const realCt = upstream.headers.get("x-real-content-type");
+  if (realCt) {
+    headers.set("content-type", realCt);
+  } else if (
+    (headers.get("content-type") || "").startsWith("text/plain") &&
+    (url.pathname === "/a/" || url.pathname.endsWith("/"))
+  ) {
+    headers.set("content-type", "text/html; charset=utf-8");
   }
 
   const body = (upstream.status === 204 || upstream.status === 304) ? null : upstream.body;
