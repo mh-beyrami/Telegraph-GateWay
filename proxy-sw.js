@@ -5,6 +5,8 @@ const SUPABASE_BASE = PROJECT_REF
   ? `https://${PROJECT_REF}.supabase.co/functions/v1/tg-proxy`
   : "";
 
+const CACHE_NAME = "tg-static-v2";
+
 const STRIP_HEADERS = new Set([
   "content-security-policy",
   "content-security-policy-report-only",
@@ -16,12 +18,23 @@ const STRIP_HEADERS = new Set([
   "transfer-encoding",
 ]);
 
+function isImmutableAsset(pathname) {
+  return (
+    pathname.startsWith("/a/assets/") ||
+    /\.(wasm|woff2?|ttf|eot|svg|png|jpe?g|webp|ico|tgs|mp3|ogg)$/i.test(pathname)
+  );
+}
+
 self.addEventListener("install", () => {
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
 });
 
 self.addEventListener("fetch", (event) => {
@@ -40,7 +53,7 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(handleProxy(req, url));
 });
 
-async function handleProxy(req, url) {
+async function fetchFromSupabase(req, url) {
   const target = new URL(SUPABASE_BASE + url.pathname + url.search);
   target.searchParams.set("__gate", GATE_KEY);
   target.searchParams.set("__origin", self.location.origin);
@@ -59,15 +72,25 @@ async function handleProxy(req, url) {
   }
 
   const upstream = await fetch(target.toString(), init);
-  const headers = new Headers();
 
+  // جلوگیری از خطای 404 روی فایل‌های اسنپ‌شات داخلی تلگرام
+  if (
+    upstream.status === 404 &&
+    (url.pathname.endsWith("wallpaper-snapshot.css") || url.pathname.endsWith("skeleton-snapshot.css"))
+  ) {
+    return new Response("", {
+      status: 200,
+      headers: { "content-type": "text/css; charset=utf-8" },
+    });
+  }
+
+  const headers = new Headers();
   for (const [k, v] of upstream.headers.entries()) {
     if (!STRIP_HEADERS.has(k.toLowerCase())) {
       headers.set(k, v);
     }
   }
 
-  // برگرداندن نوع واقعی فایل (HTML / JS / CSS / WASM / SVG)
   const realCt = upstream.headers.get("x-real-content-type");
   if (realCt) {
     headers.set("content-type", realCt);
@@ -84,4 +107,40 @@ async function handleProxy(req, url) {
     statusText: upstream.statusText,
     headers,
   });
+}
+
+async function handleProxy(req, url) {
+  const canCache = req.method === "GET" && !req.headers.has("range");
+  const cacheKey = url.origin + url.pathname + url.search;
+
+  // استراتژی Cache-First برای فایل‌های ثابت تلگرام (سرعت لحظه‌ای و صرفه‌جویی شدید در ترافیک)
+  if (canCache && isImmutableAsset(url.pathname)) {
+    const cache = await caches.open(CACHE_NAME);
+    const cached = await cache.match(cacheKey);
+    if (cached) return cached;
+
+    const fresh = await fetchFromSupabase(req, url);
+    if (fresh.status === 200) {
+      cache.put(cacheKey, fresh.clone()).catch(() => {});
+    }
+    return fresh;
+  }
+
+  // استراتژی Network-First با Fallback کش برای HTML تا موقع بیدار شدن اپ کرش نکند
+  if (canCache && (url.pathname === "/a/" || url.pathname.endsWith(".html"))) {
+    const cache = await caches.open(CACHE_NAME);
+    try {
+      const fresh = await fetchFromSupabase(req, url);
+      if (fresh.status === 200) {
+        cache.put(cacheKey, fresh.clone()).catch(() => {});
+      }
+      return fresh;
+    } catch (err) {
+      const cached = await cache.match(cacheKey);
+      if (cached) return cached;
+      throw err;
+    }
+  }
+
+  return fetchFromSupabase(req, url);
 }

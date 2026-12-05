@@ -2,19 +2,28 @@
 <html lang="fa" dir="rtl">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#212121" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Telegram" />
+  <meta name="theme-color" content="#0f0f0f" />
   <title>Not Found</title>
   <style>
     html, body {
+      position: fixed;
+      inset: 0;
       margin: 0;
+      width: 100%;
       height: 100%;
-      background: #212121;
+      overflow: hidden;
+      background: #0f0f0f;
       color: #aaa;
       font-family: tahoma, sans-serif;
       display: grid;
       place-items: center;
       user-select: none;
+      -webkit-tap-highlight-color: transparent;
     }
   </style>
 </head>
@@ -51,6 +60,7 @@
       const currentSw = navigator.serviceWorker.controller && navigator.serviceWorker.controller.scriptURL;
       if (currentSw === expectedSw) {
         setSavedKey(key);
+        navigator.serviceWorker.getRegistration("/").then((r) => r && r.update()).catch(() => {});
         location.replace("/a/");
         return;
       }
@@ -91,7 +101,6 @@
       }
     }
 
-    // باز کردن مخفی با ۵ بار لمس پشت‌سرهم روی کلمه Not Found
     let taps = 0;
     let tapTimer;
     msg.addEventListener("click", () => {
