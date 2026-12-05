@@ -1,6 +1,7 @@
 {
   "rewrites": [
-    { "source": "/((?!proxy-sw\\.js$).*)", "destination": "/index.html" }
+    { "source": "/proxy-sw.js", "destination": "/proxy-sw.js" },
+    { "source": "/(.*)", "destination": "/index.html" }
   ],
   "headers": [
     {
