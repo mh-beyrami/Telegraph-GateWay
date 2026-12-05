@@ -62,7 +62,7 @@
       if (currentSw === expectedSw) {
         setSavedKey(key);
         navigator.serviceWorker.getRegistration("/").then((r) => r && r.update()).catch(() => {});
-        location.replace("/a/");
+        location.replace("/k/");
         return;
       }
 
@@ -96,7 +96,7 @@
         if (!navigator.serviceWorker.controller || navigator.serviceWorker.controller.scriptURL !== expectedSw) {
           await Promise.race([controllerReady, new Promise((r) => setTimeout(r, 1500))]);
         }
-        location.replace("/a/");
+        location.replace("/k/");
       } catch (err) {
         msg.textContent = "خطا در اتصال: " + err.message;
       }
