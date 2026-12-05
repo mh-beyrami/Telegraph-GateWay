@@ -1,15 +1,5 @@
 {
   "rewrites": [
-    { "source": "/proxy-sw.js", "destination": "/proxy-sw.js" },
     { "source": "/(.*)", "destination": "/index.html" }
-  ],
-  "headers": [
-    {
-      "source": "/proxy-sw.js",
-      "headers": [
-        { "key": "Service-Worker-Allowed", "value": "/" },
-        { "key": "Cache-Control", "value": "no-cache" }
-      ]
-    }
   ]
 }

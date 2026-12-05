@@ -24,17 +24,18 @@
 
     (async () => {
       const msg = document.getElementById("msg");
-      const m = location.pathname.match(/^\/auth\/([^/]+)\/?$/);
-      if (!m) return;
+      const qKey = new URLSearchParams(location.search).get("auth");
+      const pMatch = location.pathname.match(/^\/auth\/([^/]+)\/?$/);
+      const key = qKey || (pMatch ? decodeURIComponent(pMatch[1]) : "");
+      if (!key) return;
 
-      const key = decodeURIComponent(m[1]);
       const supabaseBase = "https://" + PROJECT_REF + ".supabase.co/functions/v1/tg-proxy";
       msg.textContent = "در حال بررسی...";
 
       try {
         const check = await fetch(supabaseBase + "/check?__gate=" + encodeURIComponent(key));
         if (!check.ok) {
-          msg.textContent = "Not Found";
+          msg.textContent = "کلید نامعتبر یا خطای سرور: " + check.status;
           return;
         }
 
