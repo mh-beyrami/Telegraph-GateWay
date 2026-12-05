@@ -14,6 +14,7 @@
       font-family: tahoma, sans-serif;
       display: grid;
       place-items: center;
+      user-select: none;
     }
   </style>
 </head>
@@ -21,33 +22,54 @@
   <div id="msg">Not Found</div>
   <script>
     const PROJECT_REF = "bbaryzngwacjjsuwmtqx";
+    const STORAGE_KEY = "__tg_gate_k";
+    const msg = document.getElementById("msg");
 
-    (async () => {
-      const msg = document.getElementById("msg");
-      const qKey = new URLSearchParams(location.search).get("auth");
-      const pMatch = location.pathname.match(/^\/auth\/([^/]+)\/?$/);
-      const key = qKey || (pMatch ? decodeURIComponent(pMatch[1]) : "");
+    function getSavedKey() {
+      try { return localStorage.getItem(STORAGE_KEY) || ""; } catch { return ""; }
+    }
+    function setSavedKey(k) {
+      try { localStorage.setItem(STORAGE_KEY, k); } catch {}
+    }
+    function clearSavedKey() {
+      try { localStorage.removeItem(STORAGE_KEY); } catch {}
+    }
+
+    async function unlock(key) {
       if (!key) return;
-
       const supabaseBase = "https://" + PROJECT_REF + ".supabase.co/functions/v1/tg-proxy";
-      msg.textContent = "در حال بررسی...";
+      const swUrl =
+        "/proxy-sw.js?ref=" + encodeURIComponent(PROJECT_REF) +
+        "&key=" + encodeURIComponent(key);
 
+      if (!("serviceWorker" in navigator)) {
+        msg.textContent = "مرورگر از Service Worker پشتیبانی نمی‌کند.";
+        return;
+      }
+
+      const expectedSw = new URL(swUrl, location.origin).href;
+      const currentSw = navigator.serviceWorker.controller && navigator.serviceWorker.controller.scriptURL;
+      if (currentSw === expectedSw) {
+        setSavedKey(key);
+        location.replace("/a/");
+        return;
+      }
+
+      msg.textContent = "در حال بررسی...";
       try {
         const check = await fetch(supabaseBase + "/check?__gate=" + encodeURIComponent(key));
         if (!check.ok) {
-          msg.textContent = "کلید نامعتبر یا خطای سرور: " + check.status;
+          clearSavedKey();
+          msg.textContent = "Not Found";
           return;
         }
 
-        if (!("serviceWorker" in navigator)) {
-          msg.textContent = "مرورگر از Service Worker پشتیبانی نمی‌کند.";
-          return;
-        }
-
+        setSavedKey(key);
         msg.textContent = "در حال اتصال...";
-        const swUrl =
-          "/proxy-sw.js?ref=" + encodeURIComponent(PROJECT_REF) +
-          "&key=" + encodeURIComponent(key);
+
+        const controllerReady = new Promise((resolve) => {
+          navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true });
+        });
 
         const reg = await navigator.serviceWorker.register(swUrl, { scope: "/" });
         const sw = reg.installing || reg.waiting;
@@ -60,11 +82,33 @@
         }
 
         await navigator.serviceWorker.ready;
+        if (!navigator.serviceWorker.controller || navigator.serviceWorker.controller.scriptURL !== expectedSw) {
+          await Promise.race([controllerReady, new Promise((r) => setTimeout(r, 1500))]);
+        }
         location.replace("/a/");
       } catch (err) {
         msg.textContent = "خطا در اتصال: " + err.message;
       }
-    })();
+    }
+
+    // باز کردن مخفی با ۵ بار لمس پشت‌سرهم روی کلمه Not Found
+    let taps = 0;
+    let tapTimer;
+    msg.addEventListener("click", () => {
+      taps++;
+      clearTimeout(tapTimer);
+      tapTimer = setTimeout(() => { taps = 0; }, 1500);
+      if (taps >= 5) {
+        taps = 0;
+        const entered = prompt("Key:");
+        if (entered) unlock(entered.trim());
+      }
+    });
+
+    const qKey = new URLSearchParams(location.search).get("auth");
+    const pMatch = location.pathname.match(/^\/auth\/([^/]+)\/?$/);
+    const initialKey = qKey || (pMatch ? decodeURIComponent(pMatch[1]) : "") || getSavedKey();
+    if (initialKey) unlock(initialKey);
   </script>
 </body>
 </html>
