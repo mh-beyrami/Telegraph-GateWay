@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#212121" />
+  <title>Not Found</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #212121;
+      color: #aaa;
+      font-family: tahoma, sans-serif;
+      display: grid;
+      place-items: center;
+    }
+  </style>
+</head>
+<body>
+  <div id="msg">Not Found</div>
+  <script>
+    const PROJECT_REF = "bbaryzngwacjjsuwmtqx";
+
+    (async () => {
+      const msg = document.getElementById("msg");
+      const m = location.pathname.match(/^\/auth\/([^/]+)\/?$/);
+      if (!m) return;
+
+      const key = decodeURIComponent(m[1]);
+      const supabaseBase = "https://" + PROJECT_REF + ".supabase.co/functions/v1/tg-proxy";
+      msg.textContent = "در حال بررسی...";
+
+      try {
+        const check = await fetch(supabaseBase + "/check?__gate=" + encodeURIComponent(key));
+        if (!check.ok) {
+          msg.textContent = "Not Found";
+          return;
+        }
+
+        if (!("serviceWorker" in navigator)) {
+          msg.textContent = "مرورگر از Service Worker پشتیبانی نمی‌کند.";
+          return;
+        }
+
+        msg.textContent = "در حال اتصال...";
+        const swUrl =
+          "/proxy-sw.js?ref=" + encodeURIComponent(PROJECT_REF) +
+          "&key=" + encodeURIComponent(key);
+
+        const reg = await navigator.serviceWorker.register(swUrl, { scope: "/" });
+        const sw = reg.installing || reg.waiting;
+        if (sw) {
+          await new Promise((resolve) => {
+            sw.addEventListener("statechange", () => {
+              if (sw.state === "activated" || sw.state === "redundant") resolve();
+            });
+          });
+        }
+
+        await navigator.serviceWorker.ready;
+        location.replace("/a/");
+      } catch (err) {
+        msg.textContent = "خطا در اتصال: " + err.message;
+      }
+    })();
+  </script>
+</body>
+</html>
