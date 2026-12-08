@@ -5,7 +5,7 @@ const SUPABASE_BASE = PROJECT_REF
   ? `https://${PROJECT_REF}.supabase.co/functions/v1/tg-proxy`
   : "";
 
-const CACHE_NAME = "tg-static-k-v8";
+const CACHE_NAME = "tg-static-k-v9";
 
 const STRIP_HEADERS = new Set([
   "content-security-policy",
@@ -122,7 +122,20 @@ async function fetchFromSupabase(req, url) {
     headers.set("content-type", "text/html; charset=utf-8");
   }
 
-  const body = (upstream.status === 204 || upstream.status === 304) ? null : upstream.body;
+  let body = (upstream.status === 204 || upstream.status === 304) ? null : upstream.body;
+  const responseType = headers.get("content-type") || "";
+  if (
+    body &&
+    responseType.includes("text/html") &&
+    (url.pathname === "/k/" || url.pathname.endsWith(".html"))
+  ) {
+    let html = await new Response(body).text();
+    const embeddedViewportFix = `<script>(function(){try{if(window.top!==window.self){var s=document.createElement('style');s.textContent='html.tg-ios-standalone #page-chats,html.tg-ios-standalone #auth-pages{top:0!important}html.tg-ios-standalone .media-viewer-topbar{top:0!important}';(document.head||document.documentElement).appendChild(s)}}catch(_){}})();</script>`;
+    html = html.includes("</head>")
+      ? html.replace("</head>", `${embeddedViewportFix}</head>`)
+      : embeddedViewportFix + html;
+    body = html;
+  }
   return new Response(body, {
     status: upstream.status,
     statusText: upstream.statusText,
