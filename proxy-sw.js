@@ -5,7 +5,7 @@ const SUPABASE_BASE = PROJECT_REF
   ? `https://${PROJECT_REF}.supabase.co/functions/v1/tg-proxy`
   : "";
 
-const CACHE_NAME = "tg-static-k-v6";
+const CACHE_NAME = "tg-static-k-v7";
 
 const STRIP_HEADERS = new Set([
   "content-security-policy",
@@ -19,10 +19,24 @@ const STRIP_HEADERS = new Set([
 ]);
 
 function isImmutableAsset(pathname) {
-  return (
+  if (
     pathname.startsWith("/k/assets/") ||
     /\.(wasm|woff2?|ttf|eot|svg|png|jpe?g|webp|ico|tgs|mp3|ogg)$/i.test(pathname)
-  );
+  ) {
+    return true;
+  }
+
+  // کش کردن آواتارها، استیکرها و فایل‌های ثابت CDN تلگرام
+  if (
+    pathname.startsWith("/__sub__/") &&
+    (pathname.includes(".telegram-cdn.org/") ||
+      pathname.includes(".telesco.pe/") ||
+      /\/file\//i.test(pathname))
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 self.addEventListener("install", () => {
@@ -118,7 +132,7 @@ async function handleProxy(req, url) {
   const canCache = req.method === "GET" && !req.headers.has("range");
   const cacheKey = url.origin + url.pathname + url.search;
 
-  // استراتژی Cache-First برای فایل‌های ثابت تلگرام
+  // استراتژی Cache-First برای فایل‌های ثابت و مدیاهای CDN تلگرام
   if (canCache && isImmutableAsset(url.pathname)) {
     const cache = await caches.open(CACHE_NAME);
     const cached = await cache.match(cacheKey);
