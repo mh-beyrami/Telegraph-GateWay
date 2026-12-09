@@ -1,5 +1,6 @@
 {
   "rewrites": [
+    { "source": "/auth/frame-check", "destination": "/frame-check.html" },
     { "source": "/(.*)", "destination": "/index.html" }
   ],
   "headers": [
