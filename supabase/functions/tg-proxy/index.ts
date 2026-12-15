@@ -337,7 +337,7 @@ function buildNativePolish(): string {
     }, { passive: true });
   }
 
-  // کنترلر اسکرول نیتیو ۱:۱ برای iOS (حذف پرش UIScrollView و overflow-anchor)
+  // کنترلر اسکرول نیتیو ۱:۱ با حذف کامل پرتاب شتاب و تداخل انیمیشن
   (function installTrueNativeScroll() {
     var style = document.createElement("style");
     style.textContent = ".scrollable,.scrollable-y,.bubbles-inner{overflow-anchor:none!important;-webkit-overflow-scrolling:auto!important;overscroll-behavior-y:contain!important;}";
@@ -346,8 +346,9 @@ function buildNativePolish(): string {
     var rafId = 0;
     var targetEl = null;
     var startX = 0, startY = 0, lastX = 0, lastY = 0, lastT = 0;
-    var lockMode = 0; // 0: undecided, 1: vertical scroll, 2: horizontal swipe
-    var velocity = 0;
+    var totalTravelY = 0;
+    var lockMode = 0;
+    var samples = [];
 
     function stopGlide() {
       if (rafId) {
@@ -358,7 +359,7 @@ function buildNativePolish(): string {
 
     function findVerticalScroller(node) {
       while (node && node !== document.body && node !== document.documentElement) {
-        if (node.nodeType === 1 && node.scrollHeight > node.clientHeight + 6) {
+        if (node.nodeType === 1 && node.scrollHeight > node.clientHeight + 8) {
           var oy = getComputedStyle(node).overflowY;
           if (oy === "auto" || oy === "scroll" || oy === "overlay") return node;
         }
@@ -370,7 +371,8 @@ function buildNativePolish(): string {
     document.addEventListener("touchstart", function (e) {
       stopGlide();
       lockMode = 0;
-      velocity = 0;
+      totalTravelY = 0;
+      samples = [];
       targetEl = null;
       if (!e.touches || e.touches.length !== 1) return;
       var sc = findVerticalScroller(e.target);
@@ -388,52 +390,82 @@ function buildNativePolish(): string {
       var now = performance.now();
 
       if (lockMode === 0) {
-        var totalDx = Math.abs(x - startX);
-        var totalDy = Math.abs(y - startY);
-        if (totalDx < 6 && totalDy < 6) return;
-        lockMode = totalDy >= totalDx ? 1 : 2;
+        var dx0 = Math.abs(x - startX);
+        var dy0 = Math.abs(y - startY);
+        if (dx0 < 8 && dy0 < 8) return;
+        lockMode = dy0 >= dx0 ? 1 : 2;
+        lastX = x;
+        lastY = y;
+        lastT = now;
+        return;
       }
 
-      if (lockMode === 2) return; // اجازه سوایپ افقی ریپلای به تلگرام
+      if (lockMode === 2) return;
 
       if (e.cancelable) e.preventDefault();
       var dy = lastY - y;
       var dt = now - lastT;
-      targetEl.scrollTop += dy;
-      if (dt > 0 && dt < 100) {
-        var inst = dy / dt;
-        velocity = velocity * 0.35 + inst * 0.65;
+      if (dt > 0 && dt < 90) {
+        var clampedDy = Math.max(-65, Math.min(65, dy));
+        targetEl.scrollTop += clampedDy;
+        totalTravelY += Math.abs(clampedDy);
+        samples.push({ v: clampedDy / dt, t: now });
+        if (samples.length > 4) samples.shift();
       }
       lastX = x;
       lastY = y;
       lastT = now;
     }, { passive: false, capture: true });
 
-    document.addEventListener("touchend", function () {
+    function finishTouch() {
       var el = targetEl;
       var mode = lockMode;
+      var travel = totalTravelY;
+      var recent = samples.slice();
       targetEl = null;
       lockMode = 0;
-      if (!el || mode !== 1) return;
-      var idle = performance.now() - lastT;
-      if (idle > 80 || Math.abs(velocity) < 0.12) return;
+      samples = [];
 
-      // ضریب اصطکاک استاندارد UIScrollViewDecelerationRateNormal در iOS
-      var v = Math.max(-3.0, Math.min(3.0, velocity));
-      var prev = performance.now();
-      function glide(now) {
-        var dt = Math.min(32, now - prev);
-        prev = now;
+      if (!el || mode !== 1 || travel < 16 || recent.length === 0) return;
+
+      var now = performance.now();
+      if (now - lastT > 65) return;
+
+      var sum = 0, count = 0;
+      for (var i = 0; i < recent.length; i++) {
+        if (now - recent[i].t <= 85) {
+          sum += recent[i].v;
+          count++;
+        }
+      }
+      if (!count) return;
+
+      var v = Math.max(-1.85, Math.min(1.85, sum / count));
+      if (Math.abs(v) < 0.16) return;
+
+      stopGlide();
+      var prev = now;
+      function glide(ts) {
+        var dt = Math.min(24, ts - prev);
+        prev = ts;
+        var before = el.scrollTop;
         el.scrollTop += v * dt;
-        v *= Math.pow(0.9972, dt);
-        if (Math.abs(v) > 0.025) {
+        if (Math.abs(el.scrollTop - before) < 0.2) {
+          rafId = 0;
+          return;
+        }
+        v *= Math.pow(0.9962, dt);
+        if (Math.abs(v) > 0.03) {
           rafId = requestAnimationFrame(glide);
         } else {
           rafId = 0;
         }
       }
       rafId = requestAnimationFrame(glide);
-    }, { passive: true, capture: true });
+    }
+
+    document.addEventListener("touchend", finishTouch, { passive: true, capture: true });
+    document.addEventListener("touchcancel", finishTouch, { passive: true, capture: true });
   })();
 
   // سپر تاریخچه برای جلوگیری از خروج ناخواسته به ماشین‌حساب هنگام زدن دکمه Back در تلگرام
