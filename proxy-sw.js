@@ -5,7 +5,7 @@ const SUPABASE_BASE = PROJECT_REF
   ? `https://${PROJECT_REF}.supabase.co/functions/v1/tg-proxy`
   : "";
 
-const CACHE_NAME = "tg-static-k-v12";
+const CACHE_NAME = "tg-static-k-v13";
 const SHELL_CACHE_NAME = "tg-shell-v3";
 
 const STRIP_HEADERS = new Set([
@@ -179,7 +179,7 @@ async function fetchFromSupabase(req, url, subPath) {
   let body = (upstream.status === 204 || upstream.status === 304) ? null : upstream.body;
   const responseType = (headers.get("content-type") || "").toLowerCase();
   if (BASE_PATH && body && /javascript|ecmascript/.test(responseType)) {
-    body = buildSubGuard() + "\n" + prefixTgPaths(await new Response(body).text());
+    body = buildSubGuard() + "\n" + await new Response(body).text();
   } else if (
     body &&
     responseType.includes("text/html") &&
