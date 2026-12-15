@@ -86,7 +86,7 @@ function buildNetShim(httpOrigin: string, httpBase: string, wsBase: string, gate
         const subPath = u.hostname === "web.telegram.org"
           ? u.pathname
           : "/__sub__/" + u.hostname + u.pathname;
-        if (/\/apiw\d*/i.test(u.pathname)) {
+        if (/\\/apiw\\d*/i.test(u.pathname)) {
           const direct = new URL(HTTP_BASE + subPath + u.search);
           if (GATE_VAL) direct.searchParams.set("__gate", GATE_VAL);
           return direct.toString() + u.hash;
@@ -208,7 +208,7 @@ function buildNativePolish(): string {
     }
     var m = color.match(/^rgba?\\((\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)(?:\\s*,\\s*([\\d.]+))?\\)/i);
     if (!m) return "";
-    if (m[4] !== undefined && parseFloat(m[4]) === 0) return "";
+    if (m[4] !== undefined && parseFloat(m[4]) < 0.85) return "";
     var r = Number(m[1]).toString(16).padStart(2, "0");
     var g = Number(m[2]).toString(16).padStart(2, "0");
     var b = Number(m[3]).toString(16).padStart(2, "0");
@@ -470,7 +470,7 @@ function buildNativePolish(): string {
     var lastRelayAt = 0;
     function relayDownload(href, filename) {
       if (!href) return false;
-      if (!/^(?:blob:|data:|https?:|\/__sub__\/)/i.test(href)) return false;
+      if (!/^(?:blob:|data:|https?:|\\/__sub__\\/)/i.test(href)) return false;
       var now = Date.now();
       var key = href + "|" + (filename || "");
       if (key === lastRelayKey && now - lastRelayAt < 1500) return true;
@@ -558,6 +558,7 @@ function baseCorsHeaders(): Headers {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD",
     "Access-Control-Allow-Headers": "*",
+    "Access-Control-Max-Age": "86400",
     "Access-Control-Expose-Headers":
       "x-real-content-type, content-type, content-range, accept-ranges, cache-control, etag, last-modified",
   });
@@ -709,10 +710,14 @@ Deno.serve(async (req) => {
 
   let upstreamRes: Response;
   try {
+    const body = req.method !== "GET" && req.method !== "HEAD" && req.body
+      ? await req.arrayBuffer()
+      : undefined;
+    if (body) outHeaders.set("Content-Length", String(body.byteLength));
     upstreamRes = await fetch(`https://${target.host}${target.path}`, {
       method: req.method,
       headers: outHeaders,
-      body: ["GET", "HEAD"].includes(req.method) ? undefined : req.body,
+      body,
       redirect: "follow",
     });
   } catch (err) {
@@ -851,7 +856,10 @@ Deno.serve(async (req) => {
           bottom: 0 !important;
           height: auto !important;
           max-height: none !important;
-          transform: translate3d(0, 0, 0);
+        }
+        html.tg-ios-standalone #column-left,
+        html.tg-ios-standalone .sidebar-slider-item {
+          background-color: var(--surface-color, #212121);
         }
         html.tg-ios-standalone .media-viewer-topbar {
           top: env(safe-area-inset-top, 0px) !important;
