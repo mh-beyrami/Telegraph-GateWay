@@ -396,22 +396,59 @@ Deno.serve(async (req) => {
       : Deno.upgradeWebSocket(req);
     clientWs.binaryType = "arraybuffer";
 
-    const upstreamWs = reqProtocols.length > 0
-      ? new WebSocket(`wss://${target.host}${target.path}`, reqProtocols)
-      : new WebSocket(`wss://${target.host}${target.path}`);
+    let upstreamWs: WebSocket;
+    try {
+      upstreamWs = reqProtocols.length > 0
+        ? new WebSocket(`wss://${target.host}${target.path}`, reqProtocols)
+        : new WebSocket(`wss://${target.host}${target.path}`);
+    } catch {
+      return new Response("Upstream WS init failed", { status: 502 });
+    }
     upstreamWs.binaryType = "arraybuffer";
 
+    let closed = false;
+    let clientOpened = false;
+    let upstreamOpened = false;
     const queue: (string | ArrayBuffer)[] = [];
 
+    const closeBoth = () => {
+      if (closed) return;
+      closed = true;
+      clearTimeout(connectTimer);
+      queue.length = 0;
+      safeClose(upstreamWs);
+      if (clientOpened) safeClose(clientWs);
+    };
+
+    const connectTimer = setTimeout(() => {
+      if (!upstreamOpened) closeBoth();
+    }, 4500);
+
+    clientWs.onopen = () => {
+      clientOpened = true;
+      if (closed || upstreamWs.readyState === WebSocket.CLOSING || upstreamWs.readyState === WebSocket.CLOSED) {
+        safeClose(clientWs);
+      }
+    };
+
     clientWs.onmessage = (e) => {
+      if (closed) return;
       if (upstreamWs.readyState === WebSocket.OPEN) {
         upstreamWs.send(e.data);
-      } else if (upstreamWs.readyState === WebSocket.CONNECTING) {
+      } else if (upstreamWs.readyState === WebSocket.CONNECTING && queue.length < 64) {
         queue.push(e.data);
+      } else {
+        closeBoth();
       }
     };
 
     upstreamWs.onopen = () => {
+      upstreamOpened = true;
+      clearTimeout(connectTimer);
+      if (closed || clientWs.readyState === WebSocket.CLOSING || clientWs.readyState === WebSocket.CLOSED) {
+        closeBoth();
+        return;
+      }
       while (queue.length > 0 && upstreamWs.readyState === WebSocket.OPEN) {
         const item = queue.shift();
         if (item !== undefined) upstreamWs.send(item);
@@ -419,13 +456,13 @@ Deno.serve(async (req) => {
     };
 
     upstreamWs.onmessage = (e) => {
-      if (clientWs.readyState === WebSocket.OPEN) clientWs.send(e.data);
+      if (!closed && clientWs.readyState === WebSocket.OPEN) clientWs.send(e.data);
     };
 
-    clientWs.onclose = () => safeClose(upstreamWs);
-    upstreamWs.onclose = () => safeClose(clientWs);
-    clientWs.onerror = () => safeClose(upstreamWs);
-    upstreamWs.onerror = () => safeClose(clientWs);
+    clientWs.onclose = closeBoth;
+    upstreamWs.onclose = closeBoth;
+    clientWs.onerror = closeBoth;
+    upstreamWs.onerror = closeBoth;
 
     return response;
   }
