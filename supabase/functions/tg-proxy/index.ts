@@ -77,27 +77,16 @@ function buildNetShim(httpOrigin: string, httpBase: string, wsBase: string, gate
           if (GATE_VAL && !u.searchParams.has("__gate")) u.searchParams.set("__gate", GATE_VAL);
           return u.toString();
         }
-        if (u.origin === ORIGIN && u.pathname.startsWith("/__sub__/")) {
-          const target2 = new URL(WS_BASE + "/__ws__/" + u.pathname.slice("/__sub__/".length) + u.search);
-          if (GATE_VAL) target2.searchParams.set("__gate", GATE_VAL);
-          return target2.toString() + u.hash;
-        }
         return raw;
       }
 
       if (u.protocol !== "http:" && u.protocol !== "https:") return raw;
 
-      let subPath = "";
       if (TG_HOST.test(u.hostname)) {
-        subPath = u.hostname === "web.telegram.org"
+        const subPath = u.hostname === "web.telegram.org"
           ? u.pathname
           : "/__sub__/" + u.hostname + u.pathname;
-      } else if (u.origin === ORIGIN && (u.pathname.startsWith("/__sub__/") || u.pathname.startsWith("/k/"))) {
-        subPath = u.pathname;
-      }
-
-      if (subPath) {
-        if (/\/apiw\d*/i.test(subPath)) {
+        if (/\/apiw\d*/i.test(u.pathname)) {
           const direct = new URL(HTTP_BASE + subPath + u.search);
           if (GATE_VAL) direct.searchParams.set("__gate", GATE_VAL);
           return direct.toString() + u.hash;
@@ -115,11 +104,7 @@ function buildNetShim(httpOrigin: string, httpBase: string, wsBase: string, gate
       return protocols !== undefined ? new OrigWS(next, protocols) : new OrigWS(next);
     };
     globalThis.WebSocket.prototype = OrigWS.prototype;
-    globalThis.WebSocket.CONNECTING = OrigWS.CONNECTING;
-    globalThis.WebSocket.OPEN = OrigWS.OPEN;
-    globalThis.WebSocket.CLOSING = OrigWS.CLOSING;
-    globalThis.WebSocket.CLOSED = OrigWS.CLOSED;
-    try { Object.setPrototypeOf(globalThis.WebSocket, OrigWS); } catch (e) {}
+    Object.setPrototypeOf(globalThis.WebSocket, OrigWS);
   }
 
   if (typeof globalThis.fetch === "function") {
@@ -154,16 +139,11 @@ function buildNetShim(httpOrigin: string, httpBase: string, wsBase: string, gate
 
   if (typeof globalThis.Blob === "function") {
     const OrigBlob = globalThis.Blob;
-    const selfCode = "(" + __tgNetShim.toString() + ")();\n";
+    const selfCode = "(" + __tgNetShim.toString() + ")();\\n";
     globalThis.Blob = function (parts, options) {
       if (arguments.length === 0) return new OrigBlob();
-      if (Array.isArray(parts) && parts.length > 0) {
-        const isJs = Boolean(options && options.type && /javascript/i.test(options.type));
-        const isUntypedWorker = (!options || !options.type) && typeof parts[0] === "string" &&
-          (parts[0].includes("importScripts") || parts[0].includes("onmessage") || parts[0].includes("addEventListener"));
-        if (isJs || isUntypedWorker) {
-          parts = [selfCode, ...parts];
-        }
+      if (options && options.type && /javascript/i.test(options.type) && Array.isArray(parts)) {
+        parts = [selfCode, ...parts];
       }
       return options !== undefined ? new OrigBlob(parts, options) : new OrigBlob(parts);
     };
@@ -228,7 +208,7 @@ function buildNativePolish(): string {
     }
     var m = color.match(/^rgba?\\((\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)(?:\\s*,\\s*([\\d.]+))?\\)/i);
     if (!m) return "";
-    if (m[4] !== undefined && parseFloat(m[4]) < 0.85) return "";
+    if (m[4] !== undefined && parseFloat(m[4]) === 0) return "";
     var r = Number(m[1]).toString(16).padStart(2, "0");
     var g = Number(m[2]).toString(16).padStart(2, "0");
     var b = Number(m[3]).toString(16).padStart(2, "0");
@@ -357,7 +337,7 @@ function buildNativePolish(): string {
     }, { passive: true });
   }
 
-  // کنترلر اسکرول نیتیو ۱:۱ با حذف کامل پرتاب شتاب و تداخل انیمیشن
+  // کنترلر اسکرول نیتیو ۱:۱ برای iOS (حذف پرش UIScrollView و overflow-anchor)
   (function installTrueNativeScroll() {
     var style = document.createElement("style");
     style.textContent = ".scrollable,.scrollable-y,.bubbles-inner{overflow-anchor:none!important;-webkit-overflow-scrolling:auto!important;overscroll-behavior-y:contain!important;}";
@@ -366,9 +346,8 @@ function buildNativePolish(): string {
     var rafId = 0;
     var targetEl = null;
     var startX = 0, startY = 0, lastX = 0, lastY = 0, lastT = 0;
-    var totalTravelY = 0;
-    var lockMode = 0;
-    var samples = [];
+    var lockMode = 0; // 0: undecided, 1: vertical scroll, 2: horizontal swipe
+    var velocity = 0;
 
     function stopGlide() {
       if (rafId) {
@@ -379,7 +358,7 @@ function buildNativePolish(): string {
 
     function findVerticalScroller(node) {
       while (node && node !== document.body && node !== document.documentElement) {
-        if (node.nodeType === 1 && node.scrollHeight > node.clientHeight + 8) {
+        if (node.nodeType === 1 && node.scrollHeight > node.clientHeight + 6) {
           var oy = getComputedStyle(node).overflowY;
           if (oy === "auto" || oy === "scroll" || oy === "overlay") return node;
         }
@@ -391,8 +370,7 @@ function buildNativePolish(): string {
     document.addEventListener("touchstart", function (e) {
       stopGlide();
       lockMode = 0;
-      totalTravelY = 0;
-      samples = [];
+      velocity = 0;
       targetEl = null;
       if (!e.touches || e.touches.length !== 1) return;
       var sc = findVerticalScroller(e.target);
@@ -410,82 +388,52 @@ function buildNativePolish(): string {
       var now = performance.now();
 
       if (lockMode === 0) {
-        var dx0 = Math.abs(x - startX);
-        var dy0 = Math.abs(y - startY);
-        if (dx0 < 8 && dy0 < 8) return;
-        lockMode = dy0 >= dx0 ? 1 : 2;
-        lastX = x;
-        lastY = y;
-        lastT = now;
-        return;
+        var totalDx = Math.abs(x - startX);
+        var totalDy = Math.abs(y - startY);
+        if (totalDx < 6 && totalDy < 6) return;
+        lockMode = totalDy >= totalDx ? 1 : 2;
       }
 
-      if (lockMode === 2) return;
+      if (lockMode === 2) return; // اجازه سوایپ افقی ریپلای به تلگرام
 
       if (e.cancelable) e.preventDefault();
       var dy = lastY - y;
       var dt = now - lastT;
-      if (dt > 0 && dt < 90) {
-        var clampedDy = Math.max(-65, Math.min(65, dy));
-        targetEl.scrollTop += clampedDy;
-        totalTravelY += Math.abs(clampedDy);
-        samples.push({ v: clampedDy / dt, t: now });
-        if (samples.length > 4) samples.shift();
+      targetEl.scrollTop += dy;
+      if (dt > 0 && dt < 100) {
+        var inst = dy / dt;
+        velocity = velocity * 0.35 + inst * 0.65;
       }
       lastX = x;
       lastY = y;
       lastT = now;
     }, { passive: false, capture: true });
 
-    function finishTouch() {
+    document.addEventListener("touchend", function () {
       var el = targetEl;
       var mode = lockMode;
-      var travel = totalTravelY;
-      var recent = samples.slice();
       targetEl = null;
       lockMode = 0;
-      samples = [];
+      if (!el || mode !== 1) return;
+      var idle = performance.now() - lastT;
+      if (idle > 80 || Math.abs(velocity) < 0.12) return;
 
-      if (!el || mode !== 1 || travel < 16 || recent.length === 0) return;
-
-      var now = performance.now();
-      if (now - lastT > 65) return;
-
-      var sum = 0, count = 0;
-      for (var i = 0; i < recent.length; i++) {
-        if (now - recent[i].t <= 85) {
-          sum += recent[i].v;
-          count++;
-        }
-      }
-      if (!count) return;
-
-      var v = Math.max(-1.85, Math.min(1.85, sum / count));
-      if (Math.abs(v) < 0.16) return;
-
-      stopGlide();
-      var prev = now;
-      function glide(ts) {
-        var dt = Math.min(24, ts - prev);
-        prev = ts;
-        var before = el.scrollTop;
+      // ضریب اصطکاک استاندارد UIScrollViewDecelerationRateNormal در iOS
+      var v = Math.max(-3.0, Math.min(3.0, velocity));
+      var prev = performance.now();
+      function glide(now) {
+        var dt = Math.min(32, now - prev);
+        prev = now;
         el.scrollTop += v * dt;
-        if (Math.abs(el.scrollTop - before) < 0.2) {
-          rafId = 0;
-          return;
-        }
-        v *= Math.pow(0.9962, dt);
-        if (Math.abs(v) > 0.03) {
+        v *= Math.pow(0.9972, dt);
+        if (Math.abs(v) > 0.025) {
           rafId = requestAnimationFrame(glide);
         } else {
           rafId = 0;
         }
       }
       rafId = requestAnimationFrame(glide);
-    }
-
-    document.addEventListener("touchend", finishTouch, { passive: true, capture: true });
-    document.addEventListener("touchcancel", finishTouch, { passive: true, capture: true });
+    }, { passive: true, capture: true });
   })();
 
   // سپر تاریخچه برای جلوگیری از خروج ناخواسته به ماشین‌حساب هنگام زدن دکمه Back در تلگرام
@@ -610,7 +558,6 @@ function baseCorsHeaders(): Headers {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD",
     "Access-Control-Allow-Headers": "*",
-    "Access-Control-Max-Age": "86400",
     "Access-Control-Expose-Headers":
       "x-real-content-type, content-type, content-range, accept-ranges, cache-control, etag, last-modified",
   });
@@ -760,18 +707,12 @@ Deno.serve(async (req) => {
   const rangeIn = req.headers.get("range");
   if (rangeIn) outHeaders.set("Range", rangeIn);
 
-  const hasBody = !["GET", "HEAD"].includes(req.method);
-  const reqBodyBuf = hasBody ? await req.arrayBuffer() : undefined;
-  if (reqBodyBuf) {
-    outHeaders.set("Content-Length", String(reqBodyBuf.byteLength));
-  }
-
   let upstreamRes: Response;
   try {
     upstreamRes = await fetch(`https://${target.host}${target.path}`, {
       method: req.method,
       headers: outHeaders,
-      body: reqBodyBuf,
+      body: ["GET", "HEAD"].includes(req.method) ? undefined : req.body,
       redirect: "follow",
     });
   } catch (err) {
@@ -910,9 +851,7 @@ Deno.serve(async (req) => {
           bottom: 0 !important;
           height: auto !important;
           max-height: none !important;
-        }
-        #column-left, .sidebar-slider-item {
-          background-color: var(--surface-color, #212121);
+          transform: translate3d(0, 0, 0);
         }
         html.tg-ios-standalone .media-viewer-topbar {
           top: env(safe-area-inset-top, 0px) !important;
