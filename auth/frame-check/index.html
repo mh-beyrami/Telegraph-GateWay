@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; worker-src blob:; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>آزمایش حافظه و فایل</title>
+<style>body { font: 16px/1.7 system-ui; margin: .5rem; } output { display: block; }</style>
+<output id="storage">در حال بررسی حافظه…</output>
+<p>برای بررسی خواندن فایل، یک عکس یا فایل صوتی انتخاب کن. فایل روی دستگاه می‌ماند.</p>
+<input id="picker" type="file" accept="image/*,audio/*">
+<output id="media"></output>
+<script>
+const storage = document.getElementById('storage');
+const media = document.getElementById('media');
+try {
+  const request = indexedDB.open('gateway-frame-check-v1', 1);
+  request.onupgradeneeded = () => request.result.createObjectStore('probe');
+  request.onerror = () => { storage.textContent = 'خطای بازکردن حافظه: ' + request.error.name; };
+  request.onsuccess = () => {
+    const db = request.result;
+    const tx = db.transaction('probe', 'readwrite');
+    const store = tx.objectStore('probe');
+    const lookup = store.get('marker');
+    let found;
+    lookup.onsuccess = () => { found = lookup.result === true; store.put(true, 'marker'); };
+    tx.oncomplete = () => {
+      storage.textContent = found ? 'نشانهٔ اجرای قبلی در حافظه پیدا شد.' : 'نشانهٔ قبلی پیدا نشد؛ یک نشانه ثبت شد.';
+      db.close();
+    };
+    tx.onabort = () => { storage.textContent = 'ذخیره نشد: ' + (tx.error?.name || 'AbortError'); db.close(); };
+  };
+} catch (error) { storage.textContent = 'حافظه: ' + error.name; }
+document.getElementById('picker').onchange = async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  let worker, url, timeout;
+  media.textContent = 'در حال خواندن…';
+  try {
+    url = URL.createObjectURL(new Blob([
+      'onmessage = async event => { try { const bytes = await event.data.slice(0, 65536).arrayBuffer(); postMessage(bytes.byteLength); } catch (error) { postMessage(error.name); } };'
+    ], { type: 'text/javascript' }));
+    worker = new Worker(url);
+    const result = await new Promise((resolve, reject) => {
+      worker.onmessage = reply => resolve(reply.data);
+      worker.onerror = () => reject(new Error('WorkerError'));
+      timeout = setTimeout(() => reject(new Error('Timeout')), 8000);
+      worker.postMessage(file);
+    });
+    media.textContent = result > 0 && result === Math.min(file.size, 65536)
+      ? 'فایل در Worker خوانده شد.' : 'خطای خواندن فایل: ' + result;
+  } catch (error) { media.textContent = 'خواندن فایل: ' + (error.message || error.name); }
+  finally { clearTimeout(timeout); worker?.terminate(); if (url) URL.revokeObjectURL(url); }
+};
+</script>
+</html>

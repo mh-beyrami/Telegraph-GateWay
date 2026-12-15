@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Telegram" />
+  <meta name="theme-color" content="#212121" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+  <title>Telegram</title>
+  <link rel="dns-prefetch" href="https://bbaryzngwacjjsuwmtqx.supabase.co" />
+  <link rel="preconnect" href="https://bbaryzngwacjjsuwmtqx.supabase.co" crossorigin />
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      background: #212121;
+      color: #aaa;
+      font-family: tahoma, sans-serif;
+      display: grid;
+      place-items: center;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    @media (prefers-color-scheme: light) {
+      html, body { background: #ffffff; color: #555; }
+    }
+  </style>
+</head>
+<body>
+  <div id="msg">در حال اتصال...</div>
+  <script>
+    const BASE_PATH = "/Telegraph-GateWay";
+    const PROJECT_REF = "bbaryzngwacjjsuwmtqx";
+    const ACCESS_KEY = "Mohammad_1389";
+    const msg = document.getElementById("msg");
+
+    fetch("https://" + PROJECT_REF + ".supabase.co/functions/v1/tg-proxy/check?__gate=" + encodeURIComponent(ACCESS_KEY), {
+      mode: "no-cors",
+      cache: "no-store"
+    }).catch(() => {});
+
+    (async function boot() {
+      if (!("serviceWorker" in navigator)) {
+        msg.textContent = "مرورگر از Service Worker پشتیبانی نمی‌کند.";
+        return;
+      }
+
+      const swUrl = BASE_PATH + "/proxy-sw.js";
+      const scope = BASE_PATH + "/";
+      const targetUrl = BASE_PATH + "/k/";
+
+      try {
+        const reg = await navigator.serviceWorker.register(swUrl, { scope, updateViaCache: "none" });
+        if (reg.waiting || reg.installing) {
+          const sw = reg.installing || reg.waiting;
+          await new Promise((resolve) => {
+            sw.addEventListener("statechange", () => {
+              if (sw.state === "activated" || sw.state === "redundant") resolve();
+            });
+          });
+        }
+        await navigator.serviceWorker.ready;
+        location.replace(targetUrl);
+      } catch (err) {
+        msg.textContent = "خطا در اتصال: " + err.message;
+      }
+    })();
+  </script>
+</body>
+</html>
