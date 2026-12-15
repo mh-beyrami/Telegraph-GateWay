@@ -86,6 +86,11 @@ function buildNetShim(httpOrigin: string, httpBase: string, wsBase: string, gate
         const subPath = u.hostname === "web.telegram.org"
           ? u.pathname
           : "/__sub__/" + u.hostname + u.pathname;
+        if (/\/apiw\d*/i.test(u.pathname)) {
+          const direct = new URL(HTTP_BASE + subPath + u.search);
+          if (GATE_VAL) direct.searchParams.set("__gate", GATE_VAL);
+          return direct.toString() + u.hash;
+        }
         return ORIGIN + subPath + u.search + u.hash;
       }
     } catch (e) {}
@@ -331,6 +336,149 @@ function buildNativePolish(): string {
       lastVvH = h;
     }, { passive: true });
   }
+
+  // کنترل شتاب اسکرول در iOS برای جلوگیری از پرش ناگهانی داخل iframe
+  (function installNativeScrollGovernor() {
+    var activeRaf = 0;
+    var activeEl = null;
+    var startY = 0;
+    var lastY = 0;
+    var lastT = 0;
+    var velocity = 0;
+
+    function stopGlide() {
+      if (activeRaf) {
+        cancelAnimationFrame(activeRaf);
+        activeRaf = 0;
+      }
+      if (activeEl) {
+        activeEl.style.overflowY = "";
+        activeEl = null;
+      }
+    }
+
+    function findScrollable(node) {
+      while (node && node !== document.body && node !== document.documentElement) {
+        if (node.nodeType === 1 && node.scrollHeight > node.clientHeight + 4) {
+          var oy = getComputedStyle(node).overflowY;
+          if (oy === "auto" || oy === "scroll" || oy === "overlay") return node;
+        }
+        node = node.parentElement;
+      }
+      return null;
+    }
+
+    document.addEventListener("touchstart", function (e) {
+      stopGlide();
+      if (!e.touches || e.touches.length !== 1) return;
+      var sc = findScrollable(e.target);
+      if (!sc) return;
+      activeEl = sc;
+      startY = lastY = e.touches[0].clientY;
+      lastT = performance.now();
+      velocity = 0;
+    }, { passive: true, capture: true });
+
+    document.addEventListener("touchmove", function (e) {
+      if (!activeEl || !e.touches || e.touches.length !== 1) return;
+      var now = performance.now();
+      var y = e.touches[0].clientY;
+      var dt = now - lastT;
+      if (dt > 0 && dt < 120) {
+        var instV = (lastY - y) / dt;
+        velocity = velocity * 0.45 + instV * 0.55;
+      }
+      lastY = y;
+      lastT = now;
+    }, { passive: true, capture: true });
+
+    document.addEventListener("touchend", function () {
+      var el = activeEl;
+      if (!el) return;
+      var moved = Math.abs(lastY - startY);
+      var idleMs = performance.now() - lastT;
+      if (moved < 10 || idleMs > 90 || Math.abs(velocity) < 0.18) {
+        activeEl = null;
+        return;
+      }
+      // مهار شتاب غیرعادی WebKit در ساب‌فریم iOS
+      el.style.overflowY = "hidden";
+      requestAnimationFrame(function () {
+        if (activeEl !== el) return;
+        el.style.overflowY = "";
+        var v = Math.max(-2.5, Math.min(2.5, velocity));
+        var prev = performance.now();
+        function step(now) {
+          if (activeEl !== el) return;
+          var dt = Math.min(32, now - prev);
+          prev = now;
+          el.scrollTop += v * dt;
+          v *= Math.pow(0.952, dt / 16.67);
+          if (Math.abs(v) > 0.03) {
+            activeRaf = requestAnimationFrame(step);
+          } else {
+            stopGlide();
+          }
+        }
+        activeRaf = requestAnimationFrame(step);
+      });
+    }, { passive: true, capture: true });
+  })();
+
+  // پل دانلود فایل برای iOS Safari و PWA (انتقال Blob به پنجره والد)
+  (function installMobileDownloadBridge() {
+    if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+      var origRevoke = URL.revokeObjectURL.bind(URL);
+      URL.revokeObjectURL = function (u) {
+        setTimeout(function () { try { origRevoke(u); } catch (_) {} }, 60000);
+      };
+    }
+
+    function relayDownload(href, filename) {
+      if (!href) return false;
+      if (!/^(?:blob:|data:|https?:|\/__sub__\/)/i.test(href)) return false;
+      fetch(href)
+        .then(function (r) { return r.blob(); })
+        .then(function (blob) {
+          var name = filename || "telegram-file";
+          var mime = blob.type || "application/octet-stream";
+          if (window.parent && window.parent !== window) {
+            return blob.arrayBuffer().then(function (buf) {
+              window.parent.postMessage({
+                type: "GW_DOWNLOAD_BLOB",
+                buffer: buf,
+                name: name,
+                mime: mime
+              }, "*", [buf]);
+            });
+          }
+        })
+        .catch(function () {});
+      return true;
+    }
+
+    var origAnchorClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      var href = this.getAttribute("href") || this.href || "";
+      var dl = this.getAttribute("download");
+      if (dl !== null && /^(?:blob:|data:)/i.test(href) && window.parent && window.parent !== window) {
+        relayDownload(href, dl || "telegram-file");
+        return;
+      }
+      return origAnchorClick.apply(this, arguments);
+    };
+
+    document.addEventListener("click", function (e) {
+      var a = e.target && e.target.closest && e.target.closest("a[download]");
+      if (!a) return;
+      var href = a.getAttribute("href") || a.href || "";
+      if (/^(?:blob:|data:)/i.test(href) && window.parent && window.parent !== window) {
+        e.preventDefault();
+        e.stopPropagation();
+        relayDownload(href, a.getAttribute("download") || "telegram-file");
+      }
+    }, true);
+  })();
 })();
 `.trim();
 }
@@ -422,7 +570,7 @@ Deno.serve(async (req) => {
 
     const connectTimer = setTimeout(() => {
       if (!upstreamOpened) closeBoth();
-    }, 4500);
+    }, 10000);
 
     clientWs.onopen = () => {
       clientOpened = true;
