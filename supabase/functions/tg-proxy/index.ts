@@ -77,6 +77,11 @@ function buildNetShim(httpOrigin: string, httpBase: string, wsBase: string, gate
           if (GATE_VAL && !u.searchParams.has("__gate")) u.searchParams.set("__gate", GATE_VAL);
           return u.toString();
         }
+        if (u.origin === ORIGIN && u.pathname.startsWith("/__sub__/")) {
+          const target2 = new URL(WS_BASE + "/__ws__/" + u.pathname.slice("/__sub__/".length) + u.search);
+          if (GATE_VAL) target2.searchParams.set("__gate", GATE_VAL);
+          return target2.toString() + u.hash;
+        }
         return raw;
       }
 
@@ -103,33 +108,18 @@ function buildNetShim(httpOrigin: string, httpBase: string, wsBase: string, gate
     return raw;
   }
 
-  // غیرفعال‌سازی فوری WebSocket برای سوییچ آنی تلگرام روی HTTP apiw1 (جلوگیری از گیر کردن auth.sendCode)
   if (typeof globalThis.WebSocket === "function") {
-    const FakeWS = function (url) {
-      this.url = String(url);
-      this.readyState = 3;
-      this.bufferedAmount = 0;
-      this.extensions = "";
-      this.protocol = "";
-      this.binaryType = "blob";
-      const self = this;
-      setTimeout(function () {
-        if (typeof self.onerror === "function") self.onerror(new Event("error"));
-        if (typeof self.onclose === "function") self.onclose({ code: 1006, reason: "WS disabled", wasClean: false });
-      }, 0);
+    const OrigWS = globalThis.WebSocket;
+    globalThis.WebSocket = function (url, protocols) {
+      const next = rewrite(String(url), true);
+      return protocols !== undefined ? new OrigWS(next, protocols) : new OrigWS(next);
     };
-    FakeWS.CONNECTING = 0;
-    FakeWS.OPEN = 1;
-    FakeWS.CLOSING = 2;
-    FakeWS.CLOSED = 3;
-    FakeWS.prototype.send = function () {};
-    FakeWS.prototype.close = function () {};
-    FakeWS.prototype.addEventListener = function (type, fn) {
-      if (type === "error") this.onerror = fn;
-      if (type === "close") this.onclose = fn;
-    };
-    FakeWS.prototype.removeEventListener = function () {};
-    globalThis.WebSocket = FakeWS;
+    globalThis.WebSocket.prototype = OrigWS.prototype;
+    globalThis.WebSocket.CONNECTING = OrigWS.CONNECTING;
+    globalThis.WebSocket.OPEN = OrigWS.OPEN;
+    globalThis.WebSocket.CLOSING = OrigWS.CLOSING;
+    globalThis.WebSocket.CLOSED = OrigWS.CLOSED;
+    try { Object.setPrototypeOf(globalThis.WebSocket, OrigWS); } catch (e) {}
   }
 
   if (typeof globalThis.fetch === "function") {
@@ -164,11 +154,16 @@ function buildNetShim(httpOrigin: string, httpBase: string, wsBase: string, gate
 
   if (typeof globalThis.Blob === "function") {
     const OrigBlob = globalThis.Blob;
-    const selfCode = "(" + __tgNetShim.toString() + ")();\\n";
+    const selfCode = "(" + __tgNetShim.toString() + ")();\n";
     globalThis.Blob = function (parts, options) {
       if (arguments.length === 0) return new OrigBlob();
-      if (options && options.type && /javascript/i.test(options.type) && Array.isArray(parts)) {
-        parts = [selfCode, ...parts];
+      if (Array.isArray(parts) && parts.length > 0) {
+        const isJs = Boolean(options && options.type && /javascript/i.test(options.type));
+        const isUntypedWorker = (!options || !options.type) && typeof parts[0] === "string" &&
+          (parts[0].includes("importScripts") || parts[0].includes("onmessage") || parts[0].includes("addEventListener"));
+        if (isJs || isUntypedWorker) {
+          parts = [selfCode, ...parts];
+        }
       }
       return options !== undefined ? new OrigBlob(parts, options) : new OrigBlob(parts);
     };
