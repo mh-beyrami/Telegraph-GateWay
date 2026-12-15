@@ -82,11 +82,17 @@ function buildNetShim(httpOrigin: string, httpBase: string, wsBase: string, gate
 
       if (u.protocol !== "http:" && u.protocol !== "https:") return raw;
 
+      let subPath = "";
       if (TG_HOST.test(u.hostname)) {
-        const subPath = u.hostname === "web.telegram.org"
+        subPath = u.hostname === "web.telegram.org"
           ? u.pathname
           : "/__sub__/" + u.hostname + u.pathname;
-        if (/\/apiw\d*/i.test(u.pathname)) {
+      } else if (u.origin === ORIGIN && (u.pathname.startsWith("/__sub__/") || u.pathname.startsWith("/k/"))) {
+        subPath = u.pathname;
+      }
+
+      if (subPath) {
+        if (/\/apiw\d*/i.test(subPath)) {
           const direct = new URL(HTTP_BASE + subPath + u.search);
           if (GATE_VAL) direct.searchParams.set("__gate", GATE_VAL);
           return direct.toString() + u.hash;
@@ -97,14 +103,33 @@ function buildNetShim(httpOrigin: string, httpBase: string, wsBase: string, gate
     return raw;
   }
 
+  // غیرفعال‌سازی فوری WebSocket برای سوییچ آنی تلگرام روی HTTP apiw1 (جلوگیری از گیر کردن auth.sendCode)
   if (typeof globalThis.WebSocket === "function") {
-    const OrigWS = globalThis.WebSocket;
-    globalThis.WebSocket = function (url, protocols) {
-      const next = rewrite(String(url), true);
-      return protocols !== undefined ? new OrigWS(next, protocols) : new OrigWS(next);
+    const FakeWS = function (url) {
+      this.url = String(url);
+      this.readyState = 3;
+      this.bufferedAmount = 0;
+      this.extensions = "";
+      this.protocol = "";
+      this.binaryType = "blob";
+      const self = this;
+      setTimeout(function () {
+        if (typeof self.onerror === "function") self.onerror(new Event("error"));
+        if (typeof self.onclose === "function") self.onclose({ code: 1006, reason: "WS disabled", wasClean: false });
+      }, 0);
     };
-    globalThis.WebSocket.prototype = OrigWS.prototype;
-    Object.setPrototypeOf(globalThis.WebSocket, OrigWS);
+    FakeWS.CONNECTING = 0;
+    FakeWS.OPEN = 1;
+    FakeWS.CLOSING = 2;
+    FakeWS.CLOSED = 3;
+    FakeWS.prototype.send = function () {};
+    FakeWS.prototype.close = function () {};
+    FakeWS.prototype.addEventListener = function (type, fn) {
+      if (type === "error") this.onerror = fn;
+      if (type === "close") this.onclose = fn;
+    };
+    FakeWS.prototype.removeEventListener = function () {};
+    globalThis.WebSocket = FakeWS;
   }
 
   if (typeof globalThis.fetch === "function") {
