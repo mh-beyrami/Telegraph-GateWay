@@ -208,7 +208,7 @@ function buildNativePolish(): string {
     }
     var m = color.match(/^rgba?\\((\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)(?:\\s*,\\s*([\\d.]+))?\\)/i);
     if (!m) return "";
-    if (m[4] !== undefined && parseFloat(m[4]) === 0) return "";
+    if (m[4] !== undefined && parseFloat(m[4]) < 0.85) return "";
     var r = Number(m[1]).toString(16).padStart(2, "0");
     var g = Number(m[2]).toString(16).padStart(2, "0");
     var b = Number(m[3]).toString(16).padStart(2, "0");
@@ -590,6 +590,7 @@ function baseCorsHeaders(): Headers {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD",
     "Access-Control-Allow-Headers": "*",
+    "Access-Control-Max-Age": "86400",
     "Access-Control-Expose-Headers":
       "x-real-content-type, content-type, content-range, accept-ranges, cache-control, etag, last-modified",
   });
@@ -739,12 +740,18 @@ Deno.serve(async (req) => {
   const rangeIn = req.headers.get("range");
   if (rangeIn) outHeaders.set("Range", rangeIn);
 
+  const hasBody = !["GET", "HEAD"].includes(req.method);
+  const reqBodyBuf = hasBody ? await req.arrayBuffer() : undefined;
+  if (reqBodyBuf) {
+    outHeaders.set("Content-Length", String(reqBodyBuf.byteLength));
+  }
+
   let upstreamRes: Response;
   try {
     upstreamRes = await fetch(`https://${target.host}${target.path}`, {
       method: req.method,
       headers: outHeaders,
-      body: ["GET", "HEAD"].includes(req.method) ? undefined : req.body,
+      body: reqBodyBuf,
       redirect: "follow",
     });
   } catch (err) {
@@ -883,7 +890,9 @@ Deno.serve(async (req) => {
           bottom: 0 !important;
           height: auto !important;
           max-height: none !important;
-          transform: translate3d(0, 0, 0);
+        }
+        #column-left, .sidebar-slider-item {
+          background-color: var(--surface-color, #212121);
         }
         html.tg-ios-standalone .media-viewer-topbar {
           top: env(safe-area-inset-top, 0px) !important;
