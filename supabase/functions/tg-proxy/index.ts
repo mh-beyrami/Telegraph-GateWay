@@ -68,7 +68,13 @@ function buildNetShim(httpOrigin: string, httpBase: string, wsBase: string, gate
       const u = new URL(raw, baseHref);
 
       if (isWs) {
-        if (TG_HOST.test(u.hostname)) {
+        if (u.origin === ORIGIN && (u.pathname.startsWith("/__sub__/") || u.pathname.startsWith("/apiw")) && /\\/apiw\\d*/i.test(u.pathname)) {
+        const direct = new URL(HTTP_BASE + u.pathname + u.search);
+        if (GATE_VAL) direct.searchParams.set("__gate", GATE_VAL);
+        return direct.toString() + u.hash;
+      }
+
+      if (TG_HOST.test(u.hostname)) {
           const target = new URL(WS_BASE + "/__ws__/" + u.hostname + u.pathname + u.search);
           if (GATE_VAL) target.searchParams.set("__gate", GATE_VAL);
           return target.toString() + u.hash;
@@ -137,12 +143,25 @@ function buildNetShim(httpOrigin: string, httpBase: string, wsBase: string, gate
     };
   }
 
+  if (typeof globalThis.Worker === "function") {
+    const OrigWorker = globalThis.Worker;
+    globalThis.Worker = function (url, options) {
+      const next = rewrite(String(url), false);
+      return options !== undefined ? new OrigWorker(next, options) : new OrigWorker(next);
+    };
+    globalThis.Worker.prototype = OrigWorker.prototype;
+    try { Object.setPrototypeOf(globalThis.Worker, OrigWorker); } catch (e) {}
+  }
+
   if (typeof globalThis.Blob === "function") {
     const OrigBlob = globalThis.Blob;
     const selfCode = "(" + __tgNetShim.toString() + ")();\\n";
     globalThis.Blob = function (parts, options) {
       if (arguments.length === 0) return new OrigBlob();
-      if (options && options.type && /javascript/i.test(options.type) && Array.isArray(parts)) {
+      const isJsMime = Boolean(options && options.type && /javascript/i.test(options.type));
+      const isUntypedJs = (!options || !options.type) && Array.isArray(parts) && typeof parts[0] === "string" &&
+        /^\\s*(?:importScripts|self\\.|globalThis\\.|onmessage|addEventListener|var |let |const |function |\\(function)/.test(parts[0]);
+      if ((isJsMime || isUntypedJs) && Array.isArray(parts)) {
         parts = [selfCode, ...parts];
       }
       return options !== undefined ? new OrigBlob(parts, options) : new OrigBlob(parts);
@@ -634,7 +653,7 @@ Deno.serve(async (req) => {
       if (closed) return;
       if (upstreamWs.readyState === WebSocket.OPEN) {
         upstreamWs.send(e.data);
-      } else if (upstreamWs.readyState === WebSocket.CONNECTING && queue.length < 64) {
+      } else if (upstreamWs.readyState === WebSocket.CONNECTING && queue.length < 2048) {
         queue.push(e.data);
       } else {
         closeBoth();
